@@ -27,7 +27,7 @@ import { writeFile, mkdir, appendFile, cp } from "node:fs/promises";
 import {
   mapOMDb, mapWikidataAwards, enrichKey, cleanTitle, yearWithin,
   pickSearchMatch, omdbDescriptive, backfill, indexPrevious, lookupPrevious,
-  assignMatchIds, checkCatalogSizes,
+  assignMatchIds, checkCatalogSizes, summarizeHarvests,
   tmdbPosterPath, tmdbPosterURL, isoDay, reusablePoster,
 } from "./lib.mjs";
 import SOURCES from "./sources/index.mjs";
@@ -304,7 +304,7 @@ async function harvestAirline(adapter, cache) {
     console.error(`  ✗ ${id} failed: ${err.message}`);
     if (!previous?.raw) {
       console.log(`  no previous ${id} feed to fall back on — skipping`);
-      return { id, displayName, previous, ok: false, reuse: null };
+      return { id, displayName, previous, ok: false, reuse: null, error: err.message };
     }
     console.log(`  reusing previously-published ${id}.json (${(previous.raw.movies ?? []).length} titles)`);
     // The titles are reused, but the posters are re-sourced: a feed published
@@ -313,7 +313,7 @@ async function harvestAirline(adapter, cache) {
     // past TMDB's caching limit — indefinitely.
     const reuse = structuredClone(previous.raw);
     await sourcePosters(reuse.movies ?? [], previous, cache);
-    return { id, displayName, previous, ok: false, reuse };
+    return { id, displayName, previous, ok: false, reuse, error: err.message };
   }
 }
 
@@ -400,6 +400,45 @@ async function reportCatalogSizes(built) {
   return anomalies;
 }
 
+/** Surface airlines whose harvest failed (see `summarizeHarvests` in lib.mjs). Emits
+ * GitHub Actions annotations + a job-summary section, writes `dist/harvests.json`
+ * ({ failures, healthy }) so the workflow can open, update and close one tracking
+ * issue per airline, and sets `has_failures`/`failure_count` outputs. Never throws —
+ * an all-sources failure is raised by the caller, after this has recorded it. */
+async function reportHarvests(built) {
+  const { failures, healthy } = summarizeHarvests(built);
+
+  for (const f of failures) {
+    console.log(`::error title=Harvest failed (${f.id})::${f.displayName}: ${f.error}`);
+  }
+
+  await writeFile("dist/harvests.json", JSON.stringify({ failures, healthy }, null, 2));
+
+  if (process.env.GITHUB_STEP_SUMMARY && failures.length) {
+    const lines = [
+      "### ❌ Harvest failures",
+      "",
+      "| Airline | Error | Serving instead | Published |",
+      "| --- | --- | --- | --- |",
+      ...failures.map((f) => {
+        const error = f.error.replace(/\|/g, "\\|").replace(/\s+/g, " ");
+        const serving = f.reusedCount == null ? "nothing (no previous feed)" : `${f.reusedCount} titles`;
+        return `| ${f.displayName} | ${error} | ${serving} | ${f.reusedFrom ?? "—"} |`;
+      }),
+      "",
+    ];
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+  }
+
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(
+      process.env.GITHUB_OUTPUT,
+      `has_failures=${failures.length > 0}\nfailure_count=${failures.length}\n`,
+    );
+  }
+  return failures;
+}
+
 async function main() {
   const only = (process.env.SOURCES || "").split(",").map((s) => s.trim()).filter(Boolean);
   const adapters = only.length ? SOURCES.filter((s) => only.includes(s.id)) : SOURCES;
@@ -458,6 +497,8 @@ async function main() {
 
   // Sanity-check catalog sizes and surface any anomaly (does not fail the build).
   await reportCatalogSizes(built);
+  // Record which harvests failed (and which recovered) for the workflow to track.
+  await reportHarvests(built);
   if (failures.length === adapters.length) {
     throw new Error(`all sources failed: ${failures.join(", ")}`);
   }

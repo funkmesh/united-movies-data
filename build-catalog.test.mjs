@@ -8,7 +8,7 @@ import {
   decodeEntities, extractDeltaEntries, mapDeltaEntry, mergeDeltaPages,
   omdbDescriptive, backfill, enrichKey, itemKey, bareKey, indexPrevious, lookupPrevious,
   slugify, slugKey, assignMatchIds,
-  evaluateCatalogSize, checkCatalogSizes, CATALOG_EXPECTATIONS,
+  evaluateCatalogSize, checkCatalogSizes, CATALOG_EXPECTATIONS, summarizeHarvests,
   tmdbPosterPath, tmdbPosterURL, isoDay, reusablePoster, TMDB_IMAGE_BASE,
 } from "./lib.mjs";
 
@@ -754,4 +754,40 @@ test("reusablePoster never carries forward an airline-CDN poster", () => {
   assert.equal(reusablePoster({ posterURL: "https://cms-scdn.airtime.geemedia.com/p.jpg", posterCheckedAt: "2026-09-20" }, now), false);
   assert.equal(reusablePoster(undefined, now), false);
   assert.equal(reusablePoster({ posterCheckedAt: "not a date" }, now), false);
+});
+
+test("summarizeHarvests reports a failed harvest that reused its previous feed", () => {
+  const { failures, healthy } = summarizeHarvests([
+    { id: "united", displayName: "United Airlines", ok: true, movies: [{}, {}] },
+    {
+      id: "american", displayName: "American Airlines", ok: false,
+      error: "harvest returned 0 items",
+      reuse: { generatedAt: "2026-09-10T09:00:00.000Z", movies: [{}, {}, {}] },
+    },
+  ]);
+  assert.deepEqual(failures, [{
+    id: "american", displayName: "American Airlines", error: "harvest returned 0 items",
+    reusedCount: 3, reusedFrom: "2026-09-10T09:00:00.000Z",
+  }]);
+  assert.deepEqual(healthy, [{ id: "united", displayName: "United Airlines" }]);
+});
+
+test("summarizeHarvests reports a failure with no previous feed to fall back on", () => {
+  const { failures, healthy } = summarizeHarvests([
+    { id: "delta", displayName: "Delta Air Lines", ok: false, reuse: null },
+  ]);
+  assert.deepEqual(failures, [{
+    id: "delta", displayName: "Delta Air Lines", error: "unknown error",
+    reusedCount: null, reusedFrom: null,
+  }]);
+  assert.deepEqual(healthy, []);
+});
+
+test("summarizeHarvests reports nothing failing on a clean build", () => {
+  const { failures, healthy } = summarizeHarvests([
+    { id: "united", displayName: "United Airlines", ok: true },
+    { id: "delta", displayName: "Delta Air Lines", ok: true },
+  ]);
+  assert.deepEqual(failures, []);
+  assert.equal(healthy.length, 2);
 });

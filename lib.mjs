@@ -711,6 +711,33 @@ export function checkCatalogSizes(reports, opts = {}) {
     .filter(Boolean);
 }
 
+/** Split a build's per-airline harvest results into the ones that failed and the ones
+ * that succeeded, so failures can be tracked (and closed again once they recover).
+ *
+ * The size check above cannot catch a failed harvest by construction: a failure
+ * republishes the previous feed unchanged, so its count matches the last run exactly
+ * and looks healthy. That is how American went stale for weeks while every run
+ * reported a clean build.
+ *
+ * `built` is harvestAirline's output: { id, displayName, ok, error?, reuse? }. Each
+ * failure is { id, displayName, error, reusedCount, reusedFrom } — reusedCount and
+ * reusedFrom are null when there was no previous feed to fall back on. */
+export function summarizeHarvests(built) {
+  const failures = built
+    .filter((b) => !b.ok)
+    .map((b) => ({
+      id: b.id,
+      displayName: b.displayName,
+      error: b.error || "unknown error",
+      reusedCount: b.reuse ? (b.reuse.movies ?? []).length : null,
+      reusedFrom: b.reuse?.generatedAt ?? null,
+    }));
+  const healthy = built
+    .filter((b) => b.ok)
+    .map((b) => ({ id: b.id, displayName: b.displayName }));
+  return { failures, healthy };
+}
+
 // ── Posters (TMDB) ──────────────────────────────────────────────────────────
 //
 // Posters come from TMDB, never from the airline's own media CDN: App Review

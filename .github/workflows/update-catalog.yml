@@ -21,7 +21,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
-  issues: write # open a tracking issue when a catalog's size looks anomalous
+  issues: write # track catalog size anomalies and failing harvests as issues
 
 concurrency:
   group: pages
@@ -89,6 +89,63 @@ jobs:
               await github.rest.issues.create({
                 owner: context.repo.owner, repo: context.repo.repo,
                 title, body,
+              });
+            }
+
+      # One issue per airline, opened when its harvest fails, commented on each run it
+      # keeps failing (so the thread's length is how many days that feed has been stale),
+      # and closed on the first run it harvests again. The size check above cannot catch
+      # this: a failed harvest republishes the previous feed, so its count matches the
+      # last run exactly. Runs even when the build step failed, because an every-airline
+      # failure fails the build and is exactly the case worth an issue.
+      - name: Track harvest failures
+        if: ${{ !cancelled() && hashFiles('dist/harvests.json') != '' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { failures = [], healthy = [] } = JSON.parse(fs.readFileSync('dist/harvests.json', 'utf8'));
+            const { owner, repo } = context.repo;
+            const run = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const existing = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', creator: 'github-actions[bot]', per_page: 100,
+            });
+            const titleFor = (name) => `Harvest failing: ${name}`;
+            const openIssue = (name) =>
+              existing.data.find((i) => i.title === titleFor(name) && !i.pull_request);
+
+            for (const f of failures) {
+              const serving = f.reusedCount == null
+                ? 'nothing — there was no previous feed to fall back on'
+                : `${f.reusedCount} titles, published ${f.reusedFrom ?? '—'}`;
+              const body = [
+                `\`${f.id}\` failed to harvest, so its published feed is a stale copy of an earlier run.`,
+                '',
+                `- **Error:** ${f.error}`,
+                `- **Serving instead:** ${serving}`,
+                `- **Build run:** ${run}`,
+                '',
+                'This issue is commented on each run the harvest keeps failing and closed on the',
+                'first run it succeeds. Usual causes are the source page changing shape, a parser',
+                'no longer matching, or the source starting to block automated requests.',
+              ].join('\n');
+              const open = openIssue(f.displayName);
+              if (open) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: open.number, body });
+              } else {
+                await github.rest.issues.create({ owner, repo, title: titleFor(f.displayName), body });
+              }
+            }
+
+            for (const h of healthy) {
+              const open = openIssue(h.displayName);
+              if (!open) continue;
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: open.number,
+                body: `\`${h.id}\` harvested successfully again in ${run}, so its feed is fresh. Closing.`,
+              });
+              await github.rest.issues.update({
+                owner, repo, issue_number: open.number, state: 'closed', state_reason: 'completed',
               });
             }
 
