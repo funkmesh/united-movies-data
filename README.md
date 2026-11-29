@@ -51,7 +51,10 @@ one enrichment pass and publishing step across all of them:
    stays stable and the app gets cheap `304 Not Modified` responses.
 
 If one airline's harvest fails, its previously-published feed is kept and the run
-continues; the run only fails if *every* airline fails.
+continues; the run only fails if *every* airline fails. Because a kept feed looks
+healthy to the catalog-size check (its count is unchanged), the workflow also opens a
+`Harvest failing: <airline>` issue, comments on it each run the harvest keeps failing,
+and closes it on the first run that harvests that airline again.
 
 ## Adding an airline
 
