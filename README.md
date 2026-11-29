@@ -99,6 +99,15 @@ OMDB_API_KEY=<key> PUPPETEER_EXECUTABLE_PATH="/path/to/Chrome" npm run build
 SOURCES=delta OMDB_API_KEY=<key> npm run build
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs `npm test` on every pull request and every push to
+`main`. The scheduled build runs the same tests before it harvests, so a failing test
+stops the run and leaves the published feeds untouched. The tests are offline: they
+cover the parsing, matching and publishing logic in `lib.mjs`, and check that
+`build-catalog.mjs`, `flight-mode.mjs` and the source adapters resolve all their
+imports. Whether a live airline site still parses is only known to the scheduled build.
+
 ## Configuration
 
 - Secret `OMDB_API_KEY` (repo → Settings → Secrets → Actions) — free key from
