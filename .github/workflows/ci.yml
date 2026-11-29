@@ -1,0 +1,40 @@
+name: CI
+
+# Runs the test suite on every pull request and on every push to main, so a change is
+# checked before the scheduled build in update-catalog.yml picks it up. Nothing here
+# reaches an airline's site or needs a secret: the harvests are live and can only be
+# judged by the scheduled build, which reports them as issues.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20" # the version update-catalog.yml builds with
+          cache: npm
+
+      # `npm ci` also fails when package-lock.json has drifted from package.json.
+      # No test launches a browser, so skip Puppeteer's Chromium download.
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: npm ci
+
+      - name: Test
+        run: npm test
