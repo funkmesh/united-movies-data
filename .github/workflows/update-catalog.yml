@@ -45,6 +45,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Nothing forces a commit through CI before it lands on main, so check here too:
+      # a failing test stops the run and leaves the published feeds as they were.
+      - name: Test
+        run: npm test
+
       - name: Build catalog
         id: build
         env:
